@@ -1,0 +1,4 @@
+PASS  dataset legacy: GPUs used by the generating processes  (of 2 visible, 2 >= 2)
+PASS  dataset torch: GPUs used by the generating processes  (of 2 visible, 2 >= 2)
+PASS  dataset: examples written by both backends  (of 4, 4 >= 4)
+PASS  dataset: largest relative difference of an input or a label  (0.0e+00 < 1.0e-04)

@@ -1,0 +1,8 @@
+command: scripts/backend_validation_report.py --out validation_report --nexamples 4 --nlarge 200
+date: 2026-12-03T14:36:18
+machine: cgm-geo1.struc.polymtl.ca
+GeoFlow git hash: 63b9ab055c881a91ebf2040a63e2f59e2365192f
+SeisCL package: /userdata/u/jdesgagne/GeoFlow/.venv/lib/python3.11/site-packages/SeisCL/__init__.py
+SeisCL_MPI: /apps/tools/shared/claude/codes/seiscl/06dc5e0/build-cuda/SeisCL_MPI
+SEISCL_HOME: /apps/tools/shared/claude/codes/seiscl/06dc5e0
+CUDA_VISIBLE_DEVICES: 0,1

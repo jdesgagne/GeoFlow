@@ -1,0 +1,4 @@
+PASS  parity p_visco1: attenuation changes the data (legacy, against the elastic p gather)  (8.2e-02 > 1.0e-03)
+PASS  parity p_visco1: largest lag of the significant traces  (samples 0 <= 0)
+PASS  parity p_visco1: smallest correlation of the significant traces  (1.000000 > 0.980000)
+PASS  parity p_visco1: largest relative difference  (0.0e+00 < 1.0e-04)
