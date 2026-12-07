@@ -345,71 +345,110 @@ class Vdepth(Vrms):
 
 
 
-class Vsdepth(Reftime):
+class Vsdepth(Vrms):
+    """V_S in depth. With `twoD`, the whole model is the label (one column per
+    grid column); otherwise only its centre column. Ported from J. Bustamante's
+    permafrost fork."""
     name = "vsdepth"
-    
-    def __init__(self, acquire: Acquisition, model: EarthModel, twoD = False):
-         self.acquire = acquire
-         self.model = model
-         self.twoD = twoD
-                 
 
-    def generate(self, props):
-        vp, vs, rho = props["vp"], props["vs"], props["rho"]
-        return vs, vs * 0 + 1
+    def __init__(self, model: EarthModel, acquire: Acquisition, twoD=False):
+        super().__init__(model, acquire)
+        self.twoD = twoD
+
+    def generate(self, data, props):
+        vs = props["vs"]
+        return vs, np.ones_like(vs)
 
     def preprocess(self, label, weight):
-        # label, weight = super().preprocess(label, weight)
-        if not self.twoD:        
+        if not self.twoD:
             indx = int(label.shape[1]//2)
             label = label[:, indx]
             weight = weight[:, indx]
         vmin, vmax = self.model.properties["vs"]
-        label = (label - vmin) / (vmax - vmin)
+        label = (label-vmin) / (vmax-vmin)
         return label, weight
 
     def postprocess(self, label):
         vmin, vmax = self.model.properties["vs"]
-        return label * (vmax - vmin) + vmin
+        return label*(vmax-vmin) + vmin
+
+    def plot(self, data, weights=None, axs=None, cmap='inferno',
+             vmin=None, vmax=None, clip=1, ims=None):
+        if vmin is None:
+            vmin = self.model.properties["vs"][0]
+        if vmax is None:
+            vmax = self.model.properties["vs"][1]
+
+        return GraphOutput.plot(self, data, weights=weights, axs=axs,
+                                cmap=cmap, vmin=vmin, vmax=vmax, clip=clip,
+                                ims=ims)
+
 
 class Vpdepth(Vdepth):
+    """V_P in depth, as `Vdepth` (resampled at the data positions, weights set
+    by the reflection times) but without the rows above the source removed.
+    With `twoD`, all columns are kept; otherwise only the centre one. Ported
+    from J. Bustamante's permafrost fork."""
     name = "vpdepth"
-    
-    def __init__(self, acquire: Acquisition, model: EarthModel, twoD = False):
-         self.acquire = acquire
-         self.model = model
-         self.twoD = twoD
+
+    def __init__(self, model: EarthModel, acquire: Acquisition, twoD=False):
+        super().__init__(model, acquire)
+        self.twoD = twoD
 
     def preprocess(self, label, weight):
-        if not self.twoD:        
+        if not self.twoD:
             indx = int(label.shape[1]//2)
             label = label[:, indx]
             weight = weight[:, indx]
         vmin, vmax = self.model.properties["vp"]
-        label = (label-vmin) / (vmax - vmin)
+        label = (label-vmin) / (vmax-vmin)
         return label, weight
 
-class Qdepth(Reftime):
-    name = "qdepth"
-    
-    def __init__(self, acquire: Acquisition, model: EarthModel, twoD = False):
-         self.acquire = acquire
-         self.model = model
-         self.twoD = twoD
 
-    def generate(self, props):
-        vp, vs, rho, q = props["vp"], props["vs"], props["rho"], props["q"]
-        return q, q*0 + 1
+class Qdepth(Vrms):
+    """Quality factor in depth. With `twoD`, the whole model is the label;
+    otherwise only its centre column. With `inverse`, the label is 1/Q,
+    normalised between 1/Qmax and 1/Qmin. Ported from J. Bustamante's
+    permafrost fork (the `inverse` option is new)."""
+    name = "qdepth"
+
+    def __init__(self, model: EarthModel, acquire: Acquisition, twoD=False,
+                 inverse=False):
+        super().__init__(model, acquire)
+        self.twoD = twoD
+        self.inverse = inverse
+
+    def generate(self, data, props):
+        q = props["q"]
+        return q, np.ones_like(q)
+
+    def label_range(self):
+        qmin, qmax = self.model.properties["q"]
+        if self.inverse:
+            return 1.0 / qmax, 1.0 / qmin
+        return qmin, qmax
 
     def preprocess(self, label, weight):
-        if not self.twoD:        
+        if not self.twoD:
             indx = int(label.shape[1]//2)
             label = label[:, indx]
             weight = weight[:, indx]
-        vmin, vmax = self.model.properties["q"]
-        label = (label-vmin) / (vmax - vmin)
+        if self.inverse:
+            label = 1.0 / label
+        vmin, vmax = self.label_range()
+        label = (label-vmin) / (vmax-vmin)
         return label, weight
 
+    def postprocess(self, label):
+        """Back to the label's unit: 1/Q with `inverse`, Q otherwise."""
+        vmin, vmax = self.label_range()
+        return label*(vmax-vmin) + vmin
+
+    def plot(self, data, weights=None, axs=None, cmap='inferno',
+             vmin=0, vmax=1, clip=1, ims=None):
+        return GraphOutput.plot(self, data, weights=weights, axs=axs,
+                                cmap=cmap, vmin=vmin, vmax=vmax, clip=clip,
+                                ims=ims)
 
 
 class GraphInput:
@@ -501,8 +540,9 @@ class ShotGather(GraphInput):
                  random_time_scaling: bool = False,
                  random_stat: bool = False,
                  random_stat_max: float = 0.005,
+                 random_stat_t0: float = 0.0,
                  compensate_2dto3d: bool = False,
-                 vphase = 2200):
+                 vphase: float = 2200):
         """
         Define parameters controlling the preprocessing.
 
@@ -518,10 +558,15 @@ class ShotGather(GraphInput):
         :param mute_nearoffset: If true, mute random near offset traces.
         :param mute_nearoffset_max: Maximum offset that can be mutes.
         :param random_time_scaling: If true, apply a random gain in time.
-        :param random_stat: If true, apply a random time-shift to all the traces.
-        :param random_stat_max: Maximum static time-shift to apply to all the traces.
-        :param compensate_2dto3d: If true, apply a 2dto3d compensation following Shafer et al 2014
-        :vphase: Velocity to use in the 2dto3d compensation
+        :param random_stat: If true, shift all the traces by the same time,
+                            random_stat_t0 + U(-1, 1) * random_stat_max.
+        :param random_stat_max: Maximum random part of that shift (s).
+        :param random_stat_t0: Fixed part of that shift (s). J. Bustamante
+                               used 0.052 s for the Beaufort Sea surveys.
+        :param compensate_2dto3d: If true, convert the 2D line-source data to
+                                  point-source data (Schaefer et al. 2014,
+                                  single-velocity method, `conv2d3d`).
+        :param vphase: Phase velocity (m/s) of that conversion.
         """
         self.acquire = acquire
         self.model = model
@@ -536,6 +581,7 @@ class ShotGather(GraphInput):
         self.random_time_scaling = random_time_scaling
         self.random_stat = random_stat
         self.random_stat_max = random_stat_max
+        self.random_stat_t0 = random_stat_t0
         self.compensate_2d3d = compensate_2dto3d
         self.vphase = vphase
 
@@ -626,17 +672,19 @@ class ShotGather(GraphInput):
         if self.random_static:
             data = random_static(data, self.random_static_max)
         if self.random_stat:
-            data = stat(data,self.acquire.dt*self.acquire.resampling,
-                        .052 + self.random_stat_max*(np.random.random()-.5)/.5)  # 52ms is the time shift found by Math
-            # and Henrik,
+            shift = (self.random_stat_t0
+                     + self.random_stat_max*(np.random.random()-.5)/.5)
+            data = stat(data, self.acquire.dt*self.acquire.resampling, shift)
         if self.random_noise:
             data = random_noise(data, self.random_noise_max)
         if self.mute_nearoffset:
             data = mute_nearoffset(data, self.mute_nearoffset_max)
         if self.compensate_2d3d:
-            s,r = self.acquire.set_rec_src()
-            offsets = s[0,0]-r[0,:]
-            data = conv2d3d(data,self.acquire.dt*self.acquire.resampling,offsets,vphase=self.vphase)
+            # As J. Bustamante: offsets from the first source, for all traces.
+            s, r = self.acquire.set_rec_src()
+            offsets = s[0, 0]-r[0, :]
+            data = conv2d3d(data, self.acquire.dt*self.acquire.resampling,
+                            offsets, vphase=self.vphase)
 
         src_pos_all, rec_pos_all = self.acquire.set_rec_src()
         if not self.train_on_shots:

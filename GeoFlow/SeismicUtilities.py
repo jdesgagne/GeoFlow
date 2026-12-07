@@ -11,7 +11,6 @@ from scipy.signal import convolve2d
 from scipy.interpolate import interp1d
 from scipy.ndimage.filters import gaussian_filter
 from scipy.interpolate import CubicSpline
-from obspy.signal.invsim import cosine_taper
 
 
 def gaussian(f0, t, o, amp=1.0, order=2):
@@ -75,7 +74,8 @@ def shift_trace(signal, phase):
     return np.real(s)*np.cos(phase) + np.imag(s)*np.sin(phase)
 
 
-def random_wavelet_generator(nt, dt, peak_freq, df, tdelay, shapes=(1,)):
+def random_wavelet_generator(nt, dt, peak_freq, df, tdelay, shapes=(1,),
+                             random_phase=True):
     """
     Generate a function that outputs random wavelets.
 
@@ -87,6 +87,9 @@ def random_wavelet_generator(nt, dt, peak_freq, df, tdelay, shapes=(1,)):
     :param shapes: List containing which wavelet shapes that can be generated:
                        0 to 2: 1st to 3th order Gaussian wavelet;
                        3 to 5: 2nd to 4th order Morlet wavelet.
+    :param random_phase: If true, rotate each wavelet by a random phase in
+                         [0, pi); if false, keep the wavelet as is (with
+                         shapes=(1,), a zero-phase Ricker wavelet).
 
     :return: A random wavelet generator.
     """
@@ -104,10 +107,11 @@ def random_wavelet_generator(nt, dt, peak_freq, df, tdelay, shapes=(1,)):
         fmin = peak_freq - df
         fmax = peak_freq + df
         f0 = np.random.rand(1) * (fmax-fmin) + fmin
-        phase = np.random.rand(1) * np.pi
         fun = np.random.choice(allwavefuns)
         src = fun(f0, t, -tdelay)
-        src = shift_trace(src, phase)
+        if random_phase:
+            phase = np.random.rand(1) * np.pi
+            src = shift_trace(src, phase)
 
         return src
 
@@ -819,15 +823,17 @@ def conv2d3d(data, dt, offset, method="singlevelocity", vphase=None, off1=None, 
     d = np.real(np.fft.ifft(d/ft, axis=0))
     t = np.reshape(np.arange(0, nt) * dt - delay, (nt, 1))
     ti = np.where(t > 0, 1.0 / np.sqrt(t), 0)
-    if method is "singlevelocity":
+    if method == "singlevelocity":
         famp = np.sqrt(2.0 * offset * vphase)
-    elif method is "directwave":
+    elif method == "directwave":
         famp = np.sqrt(2.0) * offset * ti
-    elif method is "hybrid":
+    elif method == "hybrid":
         coef = (offset - off1) / (off2 - off1)
         coef = np.where(coef < 0, 0, coef)
         coef = np.where(coef > 1, 1, coef)
-        coef = cosine_taper(coef, 1.0)
+        # J. Bustamante called obspy's cosine_taper(coef, 1.0) here, which
+        # fails on an array; the cosine ramp from 0 to 1 is what it meant.
+        coef = 0.5 * (1.0 - np.cos(np.pi * coef))
         famp = coef * np.sqrt(2.0) * offset * ti
         famp += (1.0 - coef) * np.sqrt(2.0 * offset * vphase)
     # return famp * d

@@ -59,6 +59,8 @@ class Acquisition:
         self.wavefuns = [1]
         # Frequency of source peak_freq +- random(df).
         self.df = 2
+        # If true, each source wavelet gets a random phase rotation.
+        self.random_phase = True
         # Delay of the source.
         self.tdelay = 2.0 / (self.peak_freq - self.df)
         # Resampling of the shots time axis.
@@ -174,7 +176,8 @@ class Acquisition:
 
     def source_generator(self):
         return random_wavelet_generator(self.NT, self.dt, self.peak_freq,
-                                        self.df, self.tdelay)
+                                        self.df, self.tdelay,
+                                        random_phase=self.random_phase)
 
     def plot_acquisition_geometry(self):
         src_pos, rec_pos = self.set_rec_src()
