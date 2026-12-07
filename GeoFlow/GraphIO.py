@@ -15,7 +15,9 @@ from GeoFlow.SeismicUtilities import (smooth_velocity_wavelength,
                                       top_mute,
                                       mute_nearoffset,
                                       sortcmp,
-                                      dispersion_curve)
+                                      dispersion_curve,
+                                      stat,
+                                      conv2d3d)
 
 
 class GraphOutput:
@@ -342,45 +344,72 @@ class Vdepth(Vrms):
         return label, weight
 
 
-class Vsdepth(Vrms):
-    name = "vsdepth"
 
-    def generate(self, data, props):
-        vs = props["vs"]
-        indx = int(vs.shape[1]//2)
-        vs = vs[:, [indx]]
-        weight = np.ones_like(vs)
-        weight = weight[:, [indx]]
-        return vs, weight
+class Vsdepth(Reftime):
+    name = "vsdepth"
+    
+    def __init__(self, acquire: Acquisition, model: EarthModel, twoD = False):
+         self.acquire = acquire
+         self.model = model
+         self.twoD = twoD
+                 
+
+    def generate(self, props):
+        vp, vs, rho = props["vp"], props["vs"], props["rho"]
+        return vs, vs * 0 + 1
 
     def preprocess(self, label, weight):
+        # label, weight = super().preprocess(label, weight)
+        if not self.twoD:        
+            indx = int(label.shape[1]//2)
+            label = label[:, indx]
+            weight = weight[:, indx]
         vmin, vmax = self.model.properties["vs"]
-        label = (label-vmin) / (vmax-vmin)
+        label = (label - vmin) / (vmax - vmin)
         return label, weight
 
     def postprocess(self, label):
         vmin, vmax = self.model.properties["vs"]
-        return label*(vmax-vmin) + vmin
-
-    def plot(self, data, weights=None, axs=None, cmap='inferno',
-             vmin=None, vmax=None, clip=1, ims=None):
-        if vmin is None:
-            vmin = self.model.properties["vs"][0]
-        if vmax is None:
-            vmax = self.model.properties["vs"][1]
-
-        return GraphOutput.plot(self, data, weights=weights, axs=axs,
-                                cmap=cmap, vmin=vmin, vmax=vmax, clip=clip,
-                                ims=ims)
-
+        return label * (vmax - vmin) + vmin
 
 class Vpdepth(Vdepth):
     name = "vpdepth"
+    
+    def __init__(self, acquire: Acquisition, model: EarthModel, twoD = False):
+         self.acquire = acquire
+         self.model = model
+         self.twoD = twoD
 
     def preprocess(self, label, weight):
+        if not self.twoD:        
+            indx = int(label.shape[1]//2)
+            label = label[:, indx]
+            weight = weight[:, indx]
         vmin, vmax = self.model.properties["vp"]
-        label = (label-vmin) / (vmax-vmin)
+        label = (label-vmin) / (vmax - vmin)
         return label, weight
+
+class Qdepth(Reftime):
+    name = "qdepth"
+    
+    def __init__(self, acquire: Acquisition, model: EarthModel, twoD = False):
+         self.acquire = acquire
+         self.model = model
+         self.twoD = twoD
+
+    def generate(self, props):
+        vp, vs, rho, q = props["vp"], props["vs"], props["rho"], props["q"]
+        return q, q*0 + 1
+
+    def preprocess(self, label, weight):
+        if not self.twoD:        
+            indx = int(label.shape[1]//2)
+            label = label[:, indx]
+            weight = weight[:, indx]
+        vmin, vmax = self.model.properties["q"]
+        label = (label-vmin) / (vmax - vmin)
+        return label, weight
+
 
 
 class GraphInput:
@@ -469,7 +498,11 @@ class ShotGather(GraphInput):
                  random_noise_max: float = 0.1,
                  mute_nearoffset: bool = False,
                  mute_nearoffset_max: float = 10,
-                 random_time_scaling: bool = False):
+                 random_time_scaling: bool = False,
+                 random_stat: bool = False,
+                 random_stat_max: float = 0.005,
+                 compensate_2dto3d: bool = False,
+                 vphase = 2200):
         """
         Define parameters controlling the preprocessing.
 
@@ -485,6 +518,10 @@ class ShotGather(GraphInput):
         :param mute_nearoffset: If true, mute random near offset traces.
         :param mute_nearoffset_max: Maximum offset that can be mutes.
         :param random_time_scaling: If true, apply a random gain in time.
+        :param random_stat: If true, apply a random time-shift to all the traces.
+        :param random_stat_max: Maximum static time-shift to apply to all the traces.
+        :param compensate_2dto3d: If true, apply a 2dto3d compensation following Shafer et al 2014
+        :vphase: Velocity to use in the 2dto3d compensation
         """
         self.acquire = acquire
         self.model = model
@@ -497,6 +534,10 @@ class ShotGather(GraphInput):
         self.mute_nearoffset = mute_nearoffset
         self.mute_nearoffset_max = mute_nearoffset_max
         self.random_time_scaling = random_time_scaling
+        self.random_stat = random_stat
+        self.random_stat_max = random_stat_max
+        self.compensate_2d3d = compensate_2dto3d
+        self.vphase = vphase
 
     @property
     def is_1d(self):
@@ -584,10 +625,18 @@ class ShotGather(GraphInput):
                             self.acquire.tdelay)
         if self.random_static:
             data = random_static(data, self.random_static_max)
+        if self.random_stat:
+            data = stat(data,self.acquire.dt*self.acquire.resampling,
+                        .052 + self.random_stat_max*(np.random.random()-.5)/.5)  # 52ms is the time shift found by Math
+            # and Henrik,
         if self.random_noise:
             data = random_noise(data, self.random_noise_max)
         if self.mute_nearoffset:
             data = mute_nearoffset(data, self.mute_nearoffset_max)
+        if self.compensate_2d3d:
+            s,r = self.acquire.set_rec_src()
+            offsets = s[0,0]-r[0,:]
+            data = conv2d3d(data,self.acquire.dt*self.acquire.resampling,offsets,vphase=self.vphase)
 
         src_pos_all, rec_pos_all = self.acquire.set_rec_src()
         if not self.train_on_shots:

@@ -11,6 +11,7 @@ from scipy.signal import convolve2d
 from scipy.interpolate import interp1d
 from scipy.ndimage.filters import gaussian_filter
 from scipy.interpolate import CubicSpline
+from obspy.signal.invsim import cosine_taper
 
 
 def gaussian(f0, t, o, amp=1.0, order=2):
@@ -782,3 +783,55 @@ def interp_nearest(x, x_ref, y_ref, axis=0):
 
     y = tf.transpose(y, permutation)
     return y
+
+
+def stat(d,dt,tshift):
+    """
+    Apply a time-shift to the dataset d
+    :param d: Input dataset [t,x]
+    :param dt: time sample (s)
+    :param tshift: time shift to apply (s)
+    :return: dshift: data with time shift
+    """
+    nt = d.shape[0]
+    d = np.pad(d, [(nt, nt), (0, 0)])
+    freq = np.fft.fftfreq(d.shape[0], dt)
+    dshift = np.real(np.fft.ifft(np.fft.fft(d, axis=0) * np.exp(-2j*np.pi*freq.reshape((-1, 1))*tshift), axis=0))
+    return dshift[nt:-nt,:]
+
+def conv2d3d(data, dt, offset, method="singlevelocity", vphase=None, off1=None, off2=None, delay=0, norm=True):
+    """Modified from conv3d2d code from Gabriel. 3D to 2D compensation. Based on:
+    Schäfer, M., Groos, L., Forbriger, T. and Bohlen, T., 2014. Line-source simulation for shallow-seismic data. Part 2:
+    full-waveform inversion—a synthetic 2-D case study. Geophysical Journal International, 198(3), pp.1405-1418.
+    Eq 6-10
+    g2d/g3d ~ sqrt(2pi r/k)exp(jpi/4) = sqrt(2rv)sqrt(pi/w)exp(jpi/4) = famp*ft
+    """
+    nt = data.shape[0]
+    no = data.shape[1]
+    offset = np.reshape(np.abs(offset), [1, no])
+    d = np.fft.fft(data, axis=0)
+    w = np.reshape(2.0 * np.pi * np.fft.fftfreq(nt, dt), [nt, 1])
+    ft = np.sqrt(np.pi / 2.0 / (np.abs(w))) * (1.0 - 1.0j * np.sign(w))
+    ft = np.where(np.abs(w) > 0, ft, 0)
+    # d = np.real(np.fft.ifft(ft * d, axis=0))
+    mask = w==0
+    ft[mask] = 1
+    d = np.real(np.fft.ifft(d/ft, axis=0))
+    t = np.reshape(np.arange(0, nt) * dt - delay, (nt, 1))
+    ti = np.where(t > 0, 1.0 / np.sqrt(t), 0)
+    if method is "singlevelocity":
+        famp = np.sqrt(2.0 * offset * vphase)
+    elif method is "directwave":
+        famp = np.sqrt(2.0) * offset * ti
+    elif method is "hybrid":
+        coef = (offset - off1) / (off2 - off1)
+        coef = np.where(coef < 0, 0, coef)
+        coef = np.where(coef > 1, 1, coef)
+        coef = cosine_taper(coef, 1.0)
+        famp = coef * np.sqrt(2.0) * offset * ti
+        famp += (1.0 - coef) * np.sqrt(2.0 * offset * vphase)
+    # return famp * d
+    if norm:
+        d /= famp
+        return d / np.max(np.abs(d))
+    else: return d/famp
