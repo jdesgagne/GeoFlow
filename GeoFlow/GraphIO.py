@@ -680,9 +680,11 @@ class ShotGather(GraphInput):
         if self.mute_nearoffset:
             data = mute_nearoffset(data, self.mute_nearoffset_max)
         if self.compensate_2d3d:
-            # As J. Bustamante: offsets from the first source, for all traces.
+            # Offset of each trace from its own source (r[3] is the source
+            # index). J. Bustamante took s[0, 0] for every trace, which gave
+            # wrong offsets to every shot after the first (thesis issue DATA-1).
             s, r = self.acquire.set_rec_src()
-            offsets = s[0, 0]-r[0, :]
+            offsets = r[0, :] - s[0, r[3, :].astype(int)]
             data = conv2d3d(data, self.acquire.dt*self.acquire.resampling,
                             offsets, vphase=self.vphase)
 
